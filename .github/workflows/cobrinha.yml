@@ -36,6 +36,15 @@ jobs:
           if ($positions.Count -lt 365 -or $positions.Count -gt 378 -or $positions.Count -ne $cells.Count) {
             throw "Grade anual inválida. Encontradas $($positions.Count) posições em $($cells.Count) células."
           }
+          # Cada coluna representa uma semana. Apenas as extremidades podem ser parciais.
+          $weeks = @($cells | Group-Object x | Sort-Object { [int]$_.Name })
+          $rows = @($cells | ForEach-Object { [int]$_.y } | Sort-Object -Unique)
+          if ($weeks.Count -notin 53,54 -or $rows.Count -ne 7) {
+            throw "Dimensões incompatíveis com um calendário anual."
+          }
+          for ($i = 1; $i -lt $weeks.Count - 1; $i++) {
+            if ($weeks[$i].Count -ne 7) { throw "Semana incompleta na coluna $i." }
+          }
           $active = @($cells | Where-Object { $_.class -ne 'c' })
           Write-Output "$($cells.Count) dias na grade, $($active.Count) dias com contribuições."
 

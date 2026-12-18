@@ -27,7 +27,7 @@ jobs:
           outputs: |
             dist/github-contribution-grid-snake.svg?palette=github-dark&color_snake=#bb9af7
 
-      - name: Verificar se a grade anual foi gerada
+      - name: Validar a grade e manter a cobrinha dentro das células
         shell: pwsh
         run: |
           [xml]$svg = Get-Content -Raw dist/github-contribution-grid-snake.svg
@@ -47,6 +47,61 @@ jobs:
           }
           $active = @($cells | Where-Object { $_.class -ne 'c' })
           Write-Output "$($cells.Count) dias na grade, $($active.Count) dias com contribuições."
+
+          # O snk usa a margem externa para o retorno. Projete esses pontos
+          # na célula mais próxima, incluindo semanas parciais nas pontas.
+          $style = $svg.DocumentElement.SelectSingleNode("*[local-name()='style']")
+          $css = $style.InnerText
+          $size = [int]([regex]::Match($css, '\.c\{[^}]*?;width:(\d+)px').Groups[1].Value)
+          $step = $rows[1] - $rows[0]
+          if ($size -le 0 -or $size -gt $step) { throw "Tamanho de célula inválido." }
+          $offset = ($step - $size) / 2
+          $points = @{}
+          foreach ($cell in $cells) {
+            $x = [int]$cell.x - $offset
+            $y = [int]$cell.y - $offset
+            $points["$x,$y"] = @{ X = $x; Y = $y }
+          }
+          $move = [regex]'translate\((-?\d+)px,(-?\d+)px\)'
+          if (-not $move.IsMatch($css)) { throw "Trajeto da cobrinha ausente." }
+          $style.InnerText = $move.Replace($css, {
+            param($match)
+            $x = [int]$match.Groups[1].Value
+            $y = [int]$match.Groups[2].Value
+            if ($points.ContainsKey("$x,$y")) { return $match.Value }
+            $nearest = $points.Values | Sort-Object {
+              ($_.X - $x) * ($_.X - $x) + ($_.Y - $y) * ($_.Y - $y)
+            } | Select-Object -First 1
+            return "translate($($nearest.X)px,$($nearest.Y)px)"
+          })
+
+          # Recorte os segmentos nos limites dos quadrados durante a transição.
+          $ns = $svg.DocumentElement.NamespaceURI
+          $clip = $svg.CreateElement('clipPath', $ns)
+          $clip.SetAttribute('id', 'grid')
+          foreach ($cell in $cells) {
+            $box = $cell.CloneNode($false)
+            $box.RemoveAttribute('class')
+            $box.SetAttribute('width', "$size")
+            $box.SetAttribute('height', "$size")
+            [void]$clip.AppendChild($box)
+          }
+          [void]$svg.DocumentElement.AppendChild($clip)
+          $body = $svg.CreateElement('g', $ns)
+          $body.SetAttribute('clip-path', 'url(#grid)')
+          $parts = @($svg.GetElementsByTagName('rect') | Where-Object { $_.class -match '^s ' })
+          if (!$parts.Count) { throw "Segmentos da cobrinha ausentes." }
+          foreach ($part in $parts) {
+            if ([double]$part.width -gt $size) {
+              $part.SetAttribute('width', "$size")
+              $part.SetAttribute('height', "$size")
+              $part.SetAttribute('x', "$offset")
+              $part.SetAttribute('y', "$offset")
+            }
+            [void]$body.AppendChild($part)
+          }
+          [void]$svg.DocumentElement.AppendChild($body)
+          $svg.Save((Resolve-Path dist/github-contribution-grid-snake.svg).Path)
 
       - name: Publicar SVG
         uses: crazy-max/ghaction-github-pages@v4
